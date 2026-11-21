@@ -6,8 +6,8 @@
 // https://www.red.com/download/r3d-sdk
 //
 // The code has been tested with the version 9.2.0 installed in
-// /opt/R3DSDKv9_2_0 directory and setting up the variable
-// export R3DSDK_ROOT="/opt/R3DSDKv9_2_0"
+// /opt/R3DSDKv9_3_0-BETA1 directory and setting up the variable
+// export R3DSDK_ROOT="/opt/R3DSDKv9_3_0-BETA1"
 
 #include <algorithm>
 #include <cassert>
@@ -176,11 +176,11 @@ R3dInput::initialize()
     std::string library_path
         = Sysutil::getenv("OIIO_R3D_LIBRARY_PATH",
 #if defined(__linux__)
-                          "/opt/R3DSDKv9_2_0/Redistributable/linux"
+                          "/opt/R3DSDKv9_3_0-BETA1/Redistributable/linux"
 #elif defined(__APPLE__)
-                          "/Library/R3DSDKv9_2_0/Redistributable/mac"
+                          "/Library/R3DSDKv9_3_0-BETA1/Redistributable/mac"
 #elif defined(__WINDOWS__)
-                          "C:\\R3DSDKv9_2_0\\Redistributable\\win"
+                          "C:\\R3DSDKv9_3_0-BETA1\\Redistributable\\win"
 #else
 #    error "Unknown OS"
 #endif
