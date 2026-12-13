@@ -695,7 +695,8 @@ OIIO_PLUGIN_EXPORTS_END
 // For TIFF 4.4 and earlier, we need someplace to store an error message from
 // the global TIFF error handler. To avoid thread oddities, we have the
 // storage area buffering error messages be thread-specific.
-static thread_local std::string thread_error_msg;
+OIIO_TLS_OBJECT(thread_error_msg, std::string)
+
 static atomic_int handler_set;
 static spin_mutex handler_mutex;
 
@@ -704,7 +705,7 @@ static spin_mutex handler_mutex;
 std::string&
 oiio_tiff_last_error()
 {
-    return thread_error_msg;
+    return thread_error_msg();
 }
 
 
@@ -1429,6 +1430,8 @@ TIFFInput::readspec(bool read_meta)
         }
         if (m_photometric == PHOTOMETRIC_SEPARATED)
             m_spec.alpha_channel = -1;  // ignore alpha in CMYK
+        if (m_spec.alpha_channel >= m_spec.nchannels)
+            m_spec.alpha_channel = -1;
         if (m_spec.alpha_channel >= 0
             && m_spec.alpha_channel < m_spec.nchannels) {
             while (m_spec.channelnames.size() < size_t(m_spec.nchannels))
@@ -1795,6 +1798,11 @@ TIFFInput::readspec_photometric()
         m_spec.format = TypeDesc::UINT8;
         m_spec.channelformats.clear();
         m_photometric = PHOTOMETRIC_RGB;
+        // The RGBA interface yields at most 4 channels per pixel.
+        if (m_spec.nchannels > 4) {
+            m_spec.nchannels = 4;
+            m_spec.channelnames.resize(4);
+        }
     }
 
     // If we're not using the RGBA interface, but we have one of these
@@ -2722,8 +2730,8 @@ TIFFInput::read_native_tiles_locked(int subimage, int miplevel, int xbegin,
     // Make room for, and read the raw (still compressed) tiles. As each one
     // is read, kick off the decompress and any other extras, to execute in
     // parallel.
-    int tilevals  = m_spec.tile_pixels() * m_spec.nchannels;
-    size_t cbound = compressBound((uLong)tile_bytes);
+    imagesize_t tilevals = m_spec.tile_pixels() * m_spec.nchannels;
+    size_t cbound        = compressBound((uLong)tile_bytes);
     std::unique_ptr<char[]> compressed_scratch(new char[cbound * ntiles]);
     std::unique_ptr<char[]> scratch(new char[tile_bytes * ntiles]);
     task_set tasks(pool);

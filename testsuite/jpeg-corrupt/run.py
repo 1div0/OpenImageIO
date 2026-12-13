@@ -39,6 +39,11 @@ command += info_command ("src/corrupt-exif-utf8-type.jpg", safematch=True)
 # the decoder now stops descending after a fixed depth.
 command += info_command ("src/corrupt-exif-deep-ifds.jpg", safematch=True)
 
+# This file's Exif block has a Canon MakerNote IFD fanning out to several Exif
+# IFDs, each with a MakerNote pointing back at it. Each IFD must be walked at
+# most once, or decoding time grows exponentially with the fan-out.
+command += info_command ("src/corrupt-exif-makernote-loop.jpg", safematch=True)
+
 # This file's APP1 XMP marker nests ~9000 XML elements, all a 64 KB marker
 # has room for. decode_xmp_node() recursed once per level with nothing
 # bounding the descent, enough to exhaust the stack of a sanitizer build or of
@@ -67,6 +72,17 @@ command += info_command ("src/corrupt-icc-unaligned-mluc.jpg", safematch=True)
 # follow. The decoder must reject it on the size-mismatch check with a bounded
 # read, never trusting the declared length.
 command += info_command ("src/corrupt-icc-oversized.jpg", safematch=True)
+
+# A corrupt ICC profile is dropped entirely (no ICCProfile attributes at all)
+# in the default mode, but fails the read in strict mode.
+command += oiiotool("-oiioattrib imageinput:strict 1 -info -v src/corrupt-icc-oversized.jpg")
+
+# These ICC profiles have tags that share or overlap their data, an 'mluc'
+# record count larger than its tag, or too many tags. Decoding work and memory
+# must stay linear in the profile size, and the bad profile is dropped.
+command += info_command ("src/corrupt-icc-mluc-nrecords.jpg", safematch=True)
+command += info_command ("src/corrupt-icc-overlap-text.jpg", safematch=True)
+command += info_command ("src/corrupt-icc-many-tags.jpg", safematch=True)
 
 # These files have short APP1/APP2 metadata marker payloads that used to be
 # read past their saved-marker buffers before being ignored. Use iconvert to
