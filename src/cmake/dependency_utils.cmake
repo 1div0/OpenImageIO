@@ -669,7 +669,11 @@ function(remove_prefixes_from_variable VAR_TYPE VAR_NAME PREFIXES)
     endif()
 
     # Convert the variable value into a list of paths
-    string(REPLACE ":" ";" _path_list "${_original_value}")
+    if(VAR_TYPE STREQUAL "ENV")
+        string(REPLACE ":" ";" _path_list "${_original_value}")
+    else()
+        set(_path_list "${_original_value}")
+    endif()
 
     foreach(_prefix ${PREFIXES})
         # Normalize the prefix path
@@ -686,7 +690,11 @@ function(remove_prefixes_from_variable VAR_TYPE VAR_NAME PREFIXES)
     endforeach()
 
     # Convert the list back to the appropriate separator
-    string(REPLACE ";" ":" _new_value "${_path_list}")
+    if(VAR_TYPE STREQUAL "ENV")
+        string(REPLACE ";" ":" _new_value "${_path_list}")
+    else()
+        set(_new_value "${_path_list}")
+    endif()
 
     # Update the variable based on the variable type
     if(VAR_TYPE STREQUAL "ENV")
@@ -1005,6 +1013,8 @@ macro (build_dependency_with_cmake pkgname)
     # Pass along any CMAKE_MSVC_RUNTIME_LIBRARY
     if (WIN32 AND CMAKE_MSVC_RUNTIME_LIBRARY)
         list (APPEND _pkg_CMAKE_ARGS -DCMAKE_MSVC_RUNTIME_LIBRARY=${CMAKE_MSVC_RUNTIME_LIBRARY})
+        # Make static-CRT (/MT) build under policy CMP0091=NEW
+        list (APPEND _pkg_CMAKE_ARGS -DCMAKE_POLICY_DEFAULT_CMP0091=NEW)
     endif ()
 
     execute_process (COMMAND
