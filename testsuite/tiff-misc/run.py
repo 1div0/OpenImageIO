@@ -87,4 +87,22 @@ command += info_command ("src/shadow-many-channels.tif", verbose=False,
 for f in [ "rgba-fallback-spp8-strip.tif", "rgba-fallback-spp8-tiled.tif" ] :
     command += oiiotool ("src/" + f + " --echo \"nchannels={TOP.nchannels}\" --ch R,G,B --echo \"avg={TOP.AVGCOLOR}\"")
 
+# IPTC round trip through the RichTIFFIPTC tag
+command += oiiotool ("--create 1x1 1 -d uint8 --attrib tiff:write_iptc 1 --attrib IPTC:Keywords alphabet --attrib IPTC:ObjectName Title -o iptc-write.tif")
+command += oiiotool ("iptc-write.tif --echo \"Keywords={TOP['IPTC:Keywords']} ObjectName={TOP['IPTC:ObjectName']}\"")
+
 outputs = [ "check1.tif", "out.txt" ]
+
+deps = subprocess.check_output([oiio_app("oiiotool").strip(), "--echo",
+                                "{getattribute(build:dependencies)}"], text=True)
+tiff_version = next(
+    dep.split()[1]
+    for dep in deps.strip().split(";")
+    if dep.startswith("TIFF ")
+)
+major, minor = map(int, tiff_version.split(".")[:2])
+if (major, minor) >= (4, 2):
+    redirect_push("lens-specification.txt")
+    command += oiiotool("src/lens-specification.tif -o lens-roundtrip.tif")
+    command += oiiotool("lens-roundtrip.tif --echo \"{TOP['Exif:LensSpecification']}\"")
+    redirect_pop()
