@@ -100,6 +100,7 @@ FORMAT_SOURCES = {
     ],
     "fits": [
         ("testsuite/fits/src",       ["fits", "fit"]),
+        ("testsuite/texture-texture3d-manychan/src", ["fits"]),
         ("../fits-images/ftt4b",     ["fits", "fit"]),
         ("../fits-images/pg93",      ["fits", "fit"]),
     ],
@@ -184,6 +185,7 @@ FORMAT_SOURCES = {
         ("../oiio-images",           ["tif", "tiff"]),
         ("../oiio-images/libtiffpic",["tif", "tiff"]),
         ("testsuite/tiff-suite/src", ["tif", "tiff"]),
+        ("testsuite/texture-mixed-tiling/src", ["tif"]),
     ],
     "webp": [
         ("testsuite/webp/src",       ["webp"]),

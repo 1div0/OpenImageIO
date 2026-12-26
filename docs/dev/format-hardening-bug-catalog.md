@@ -101,6 +101,15 @@ XMP packet materialized twice (8.7x RSS), huge RATIONAL arrays, quadratic list
 re-join. Fix with per-call budgets (xmp: 4096 attributes / 1 MB payload, depth
 64). If a cap risks dropping legitimate metadata, it is a policy call: log as
 P2 deferral and ask the maintainer.
+- Re-storing a growing joined string per item is quadratic twice over: the
+  copy, and every intermediate value interned as a never-freed ustring, so the
+  memory outlives the ImageInput. Join locally, store once. Watch for the
+  same accumulation across repeated decoder calls (one per JPEG APP13
+  segment): gather the blocks and decode once. Plugins must do that with
+  public API only, never `pvt::` helpers, since DSO plugins would make
+  those a de facto ABI. Grep:
+  `get_string_attribute(` followed by `spec.attribute(` of the same name.
+  Example: iptc.cpp decode_iptc_iim.
 
 ### A8. Ratio guard run only on a proxy, never on the declared spec
 A reader that sizes its ratio check from something other than the output
@@ -149,6 +158,30 @@ extreme ratios (C2 N/A).
   requested bytes, which can exceed touched (RSS) bytes, so measure the
   library's worst valid case before picking the multiple.
 - Seen: jpegxl (`JxlMemoryManager`, lazy decode).
+
+### A11. Channel-subset tile indexed with the file's channel count
+ImageCache tiles for files with more than `max_tile_channels` channels hold
+only the requested channel range, but a sampler steps texels by the file's
+`nchannels`, reading up to `nchannels/subset - 1` tiles past the buffer.
+Reachable from any file whose type routes to that sampler (volume FITS,
+2D file tagged "Volume Texture"); returns heap bytes as texel values.
+- Find: `grep -n "dims.nchannels \*\|pixelsize(" src/libtexture/`; any texel
+  offset or stride near a `TileID` built with `tile_chbegin/tile_chend`.
+- Fix: stride by `id.nchannels()` (or `tile->pixelsize()`), as the 2D
+  samplers do.
+- Seen: texture3d closest and bilinear samplers (GHSA-4fr9-9vp6-r84m).
+
+### A12. Canvas not cleared before a partial first frame
+Animated formats define a canvas and frames that may cover only a
+sub-rectangle. Decoding frame 0 straight into an uninitialized (or reused)
+canvas buffer publishes the uncovered pixels: stale heap on first read, a
+later frame's pixels after a backtrack re-read.
+- Find: `new T[]`/`default_init_vector` canvas buffers in readers with
+  frame offsets (`x_offset`, `left`, ANMF/fcTL/GCE rectangles); check what
+  frame 0 does outside its rectangle.
+- Fix: clear the canvas (transparent black) before decoding a frame 0 that
+  does not cover it.
+- Seen: webp (GHSA-777x-c5pw-w3wf). gif already clears at subimage 0.
 
 ## B. Integer arithmetic
 
@@ -435,6 +468,20 @@ when inserts shift indices (it skips originals).
 - Seen: `DeepData::merge_deep_pixels` / `IBA::deep_merge`
   (GHSA-984v-h3xp-jfg2), also `sort()` alloca (D2) and `merge_overlaps`
   per-sample erase.
+
+### D10. Per-subimage decision applied to per-level geometry
+Each MIP level of a file may differ in tiling (TIFF re-reads it per
+directory), but a flag computed in the level loop and stored once per
+subimage reflects only some levels. A read of another level then takes the
+wrong path with that level's buffer size and stride.
+- Find: in `ImageCacheFile::open`'s per-level loop, assignments to `si.*`;
+  any per-subimage flag consulted with a `miplevel` in hand.
+- Fix: store the flag per level (`LevelInfo`); check the buffer covers the
+  read before a whole-level read into a tile buffer.
+- Test: two-level TIFF texture, one level tiled and the other striped, both
+  orders, read through ImageCache/testtex.
+- Seen: ImageCache `untiled`/`autotiled` (GHSA-68mp-2mf7-656h): whole level
+  read into one tile's buffer.
 
 
 ## E. Alignment and pointer formation

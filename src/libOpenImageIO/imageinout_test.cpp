@@ -1180,6 +1180,221 @@ test_read_other_miplevel()
 
 
 
+// The raw reader has no writer counterpart, so test_all_formats can't
+// round-trip it through memory. Build a minimal uncompressed CFA DNG (the
+// same layout as testsuite/raw/src/make_malformed_dng.py writes) and check
+// that reading it through IOProxies matches reading it from disk. Reading
+// pixels makes the reader reopen the image to unpack it, so this also
+// checks that the reopen goes back through the caller's IOProxy.
+static void
+test_raw_ioproxy()
+{
+    if (!is_imageio_format_name("raw")
+        || (onlyformat.size() && onlyformat != "raw"))
+        return;
+    std::cout << "Testing raw reads through an IOProxy\n";
+    const uint32_t W = 32, H = 32;
+    std::vector<unsigned char> file = { 'I', 'I', 42, 0, 8, 0, 0, 0 };
+    auto put16                      = [&](uint32_t x) {
+        file.push_back((unsigned char)(x & 0xff));
+        file.push_back((unsigned char)(x >> 8));
+    };
+    auto put32 = [&](uint32_t x) {
+        put16(x & 0xffff);
+        put16(x >> 16);
+    };
+    const uint32_t nentries = 15;
+    const uint32_t heap     = 8 + 2 + 12 * nentries + 4;
+    const uint32_t make_off = heap, model_off = heap + 6;  // "OIIO\0" padded
+    const uint32_t pixel_off = model_off + 8;              // "Testcam\0"
+    // IFD entries: tag, type (1=BYTE 2=ASCII 3=SHORT 4=LONG), count, value
+    const uint32_t entries[nentries][4] = {
+        { 0x00fe, 4, 1, 0 },              // NewSubfileType
+        { 0x0100, 4, 1, W },              // ImageWidth
+        { 0x0101, 4, 1, H },              // ImageLength
+        { 0x0102, 3, 1, 16 },             // BitsPerSample
+        { 0x0103, 3, 1, 1 },              // Compression: none
+        { 0x0106, 3, 1, 32803 },          // Photometric: CFA
+        { 0x010f, 2, 5, make_off },       // Make
+        { 0x0110, 2, 8, model_off },      // Model
+        { 0x0111, 4, 1, pixel_off },      // StripOffsets
+        { 0x0115, 3, 1, 1 },              // SamplesPerPixel
+        { 0x0116, 4, 1, H },              // RowsPerStrip
+        { 0x0117, 4, 1, W * H * 2 },      // StripByteCounts
+        { 0x828d, 3, 2, 2 | (2 << 16) },  // CFARepeatPatternDim
+        { 0x828e, 1, 4, 0x02010100 },     // CFAPattern: RGGB
+        { 0xc612, 1, 4, 0x00000401 },     // DNGVersion 1.4
+    };
+    put16(nentries);
+    for (auto& e : entries) {
+        put16(e[0]);
+        put16(e[1]);
+        put32(e[2]);
+        put32(e[3]);
+    }
+    put32(0);  // no next IFD
+    // Make and Model, NUL-terminated and padded to an even length
+    const char make[] = "OIIO\0", model[] = "Testcam";
+    file.insert(file.end(), make, make + sizeof(make));
+    file.insert(file.end(), model, model + sizeof(model));
+    OIIO_ASSERT(file.size() == pixel_off);
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x)
+            put16(((x * 4 + y * 7) % 256) << 6);
+
+    // Demosaic none: compare the sensor data itself, not LibRaw's
+    // processing of it.
+    ImageSpec config;
+    config["raw:Demosaic"] = "none";
+    auto read_all = [&](ImageInput* in, std::vector<uint16_t>& pixels) {
+        if (!in)
+            return false;
+        const ImageSpec& spec = in->spec();
+        pixels.resize(spec.image_pixels() * spec.nchannels);
+        return in->read_image(0, 0, 0, spec.nchannels, TypeUInt16,
+                              pixels.data());
+    };
+
+    const std::string filename = "imageinout_test-raw.dng";
+    Filesystem::write_binary_file(filename, file);
+    std::vector<uint16_t> disk_pixels;
+    auto disk_in = ImageInput::open(filename, &config);
+    OIIO_CHECK_ASSERT(disk_in && read_all(disk_in.get(), disk_pixels));
+
+    // Read through an in-memory proxy (handed to LibRaw as is), and through
+    // a file proxy (whose contents the reader loads into memory). Use the
+    // "oiio:ioproxy" attribute, since the config has other settings.
+    Filesystem::IOMemReader memproxy(file);
+    Filesystem::IOFile fileproxy(filename, Filesystem::IOProxy::Read);
+    for (Filesystem::IOProxy* proxy : { (Filesystem::IOProxy*)&memproxy,
+                                        (Filesystem::IOProxy*)&fileproxy }) {
+        std::cout << "  " << proxy->proxytype() << " proxy\n";
+        ImageSpec proxyconfig = config;
+        proxyconfig.attribute("oiio:ioproxy", TypeDesc::PTR, &proxy);
+        std::vector<uint16_t> proxy_pixels;
+        auto in = ImageInput::open("proxy.dng", &proxyconfig);
+        OIIO_CHECK_ASSERT(in && read_all(in.get(), proxy_pixels));
+        if (!in || !disk_in) {
+            std::cout << "Error was: " << OIIO::geterror() << "\n";
+            continue;
+        }
+        // A DNG is also a TIFF: make sure the raw reader is the one that
+        // read it, not a fallback to the TIFF reader.
+        OIIO_CHECK_EQUAL(string_view(in->format_name()), "raw");
+        OIIO_CHECK_EQUAL(in->spec().width, int(W));
+        OIIO_CHECK_EQUAL(in->spec().height, int(H));
+        OIIO_CHECK_ASSERT(proxy_pixels.size() && proxy_pixels == disk_pixels);
+    }
+    fileproxy.close();
+    if (!nodelete)
+        Filesystem::remove(filename);
+}
+
+
+
+// Test ImageInput::open() and ImageInput::create() when given both a non-null
+// ImageSpec config and an IOProxy argument (issue #5762).
+static void
+test_open_config_ioproxy()
+{
+    OIIO::print("\nTesting ImageInput::open/create with config and IOProxy\n");
+    constexpr int W = 8, H = 8;
+    ImageSpec srcspec(W, H, 4, TypeUInt8);
+    srcspec["oiio:UnassociatedAlpha"] = 1;
+    std::vector<uint8_t> srcpixels(W * H * 4);
+    for (size_t i = 0; i < W * H; ++i) {
+        srcpixels[4 * i + 0] = 200;
+        srcpixels[4 * i + 1] = 100;
+        srcpixels[4 * i + 2] = 50;
+        srcpixels[4 * i + 3] = 128;
+    }
+
+    ImageSpec config;
+    config["oiio:UnassociatedAlpha"] = 1;
+
+    auto verify_pixels = [&](ImageInput* in, string_view label) {
+        OIIO_CHECK_ASSERT(in != nullptr);
+        if (!in) {
+            OIIO::print("  {} failed: {}\n", label, OIIO::geterror());
+            return;
+        }
+        OIIO_CHECK_EQUAL(in->spec().width, W);
+        OIIO_CHECK_EQUAL(in->spec().height, H);
+        OIIO_CHECK_EQUAL(in->spec().nchannels, 4);
+        OIIO_CHECK_EQUAL(in->spec().get_int_attribute("oiio:UnassociatedAlpha"),
+                         1);
+        std::vector<uint8_t> got(W * H * 4);
+        OIIO_CHECK_ASSERT(in->read_image(0, 0, 0, 4, TypeUInt8, got.data()));
+        OIIO_CHECK_ASSERT(got == srcpixels);
+    };
+
+    for (auto [fmt, ext] :
+         { std::pair<string_view, string_view> { "png", "png" },
+           std::pair<string_view, string_view> { "tiff", "tif" } }) {
+        if (!is_imageio_format_name(fmt))
+            continue;
+        std::string memname = Strutil::concat("mem.", ext);
+
+        std::vector<unsigned char> encoded;
+        {
+            Filesystem::IOVecOutput outproxy(encoded);
+            auto out = ImageOutput::create(memname, &outproxy);
+            OIIO_CHECK_ASSERT(out && out->open(memname, srcspec)
+                              && out->write_image(TypeUInt8, srcpixels.data())
+                              && out->close());
+        }
+        OIIO_CHECK_ASSERT(!encoded.empty());
+
+        // 1. ImageInput::open() with matching extension, config, and ioproxy.
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::open(memname, &config, &proxy);
+            verify_pixels(in.get(), Strutil::format("open({})", memname));
+        }
+
+        // 2. ImageInput::open() with mismatched extension (fallback loop).
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::open("mem.unknownext", &config, &proxy);
+            verify_pixels(in.get(),
+                          Strutil::format("open(mem.unknownext/{})", ext));
+        }
+
+        // 3. ImageInput::create(do_open=false) + open() with matching ext,
+        //    mismatched ext, and bare format name.
+        for (const std::string& name :
+             { memname, std::string("mem.unknownext"), std::string(ext) }) {
+            Filesystem::IOMemReader proxy(encoded);
+            auto in = ImageInput::create(name, false, &config, &proxy);
+            OIIO_CHECK_ASSERT(in != nullptr);
+            if (in) {
+                ImageSpec spec;
+                bool ok = in->open(name, spec, config);
+                OIIO_CHECK_ASSERT(ok);
+                if (ok)
+                    verify_pixels(in.get(),
+                                  Strutil::format("create({})", name));
+                else
+                    OIIO::print("  create({})->open failed: {}\n", name,
+                                in->geterror());
+            }
+        }
+
+        // 4. Backward compatibility: ioproxy supplied via config attribute.
+        {
+            Filesystem::IOMemReader proxy(encoded);
+            Filesystem::IOProxy* pptr = &proxy;
+            ImageSpec proxyconfig     = config;
+            proxyconfig.attribute("oiio:ioproxy", TypeDesc::PTR, &pptr);
+            auto in = ImageInput::open(memname, &proxyconfig, nullptr);
+            verify_pixels(in.get(),
+                          Strutil::format("open-config-attr({})", memname));
+        }
+    }
+}
+
+
+
 int
 main(int argc, char* argv[])
 {
@@ -1217,6 +1432,8 @@ main(int argc, char* argv[])
     test_span_nonzero_origin();
     test_tiff_unassoc_reads();
     test_read_other_miplevel();
+    test_raw_ioproxy();
+    test_open_config_ioproxy();
     test_read_near_int_limit();
     benchmark_tile_sizes("exr", TypeHalf, 4);
     benchmark_tile_sizes("tif", TypeUInt16, 16);
