@@ -126,7 +126,9 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   handled by version bumps only (C-8). OpenJPEG path: file
   smaller than 14 bytes per declared tile rejected before `opj_decode`.
 - webp: check_open + C2 moved before the decoded-image allocation; no real
-  bomb reachable (libwebp caps canvas, demux cross-validates).
+  bomb reachable (libwebp caps canvas, demux cross-validates). Canvas
+  cleared before a frame 0 smaller than the canvas (A12; was uninitialized
+  heap). Compositing of later frames is still approximate (deferral log).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
   `oiio:reorient=0` transposed dims => OOB read; subimage-to-item-id off by
   one.
@@ -188,6 +190,12 @@ Glue-check only; log library internals as deferrals.
   quadratic list append and attribute scan; encoder did not escape values.
   Open: double materialization of packet; `decode_xmp` never reports failure;
   `string_is_rational(xmlname)` likely meant the value.
+- iptc (`iptc.cpp`): repeatable-tag join re-stored per record (quadratic
+  time and retained ustring memory), also across JPEG APP13 segments; now
+  joined locally and stored once per tag; the JPEG reader gathers all
+  APP13 segments' records and decodes them in one public-API call.
+  No TIFF fixture: libtiff 4.1 reads tag 33723 only as LONG, 4.2-4.4
+  only as UNDEFINED, so no static file reads on every supported libtiff.
 - icc (`icc.cpp`): OOB pointer formation, misaligned loads, uint32 pointer
   math; all through memcpy and 64-bit `range_in_bounds`. Later: quadratic
   time/memory from tags sharing data (D7): mluc nrecords bounded by tag
@@ -200,3 +208,5 @@ Glue-check only; log library internals as deferrals.
 - Failed-seek state leak across 8 readers after the TIFF report.
 - Callers: oiiotool failed-read deref, idiff/--diff comparing garbage.
 - ImageSpec/ImageBuf constructors allocating from unvalidated counts.
+- ImageCache trusts per-subimage summaries of per-level geometry (catalog
+  D10); readers that vary tiling per MIP level reach it (tiff).

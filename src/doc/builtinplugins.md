@@ -1084,6 +1084,9 @@ anywhere near the acceptance of the original JPEG/JFIF format.
        reader/writer, and you should assume that nearly everything described
        Appendix :ref:`chap-stdmetadata` is properly translated when using
        JPEG files.
+       IPTC records split over several APP13 segments are applied together
+       at the position of the last such segment, so they take precedence
+       over ``IPTC:*`` attributes set by XMP earlier in the file.
    * - *other*
      -
      - Extra attributes will be read from comment blocks in the JPEG file,
@@ -2457,6 +2460,10 @@ options are supported:
        -1 - sort small-to-large, 0 - don't sort, use the original file order,
        1 - sort large-to-small.
        (Default: 0)
+   * - ``oiio:ioproxy``
+     - ptr
+     - Pointer to a ``Filesystem::IOProxy`` that will handle the I/O, for
+       example by reading from memory rather than the file system.
 ```
 
 (sec-bundledplugins-rla)=
