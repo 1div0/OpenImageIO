@@ -40,7 +40,9 @@ Check IDs (C1-C10) are defined in SKILL.md. "OK" = already satisfied.
   length underflows; assert on layer-info length aborted debug builds;
   layer missing a required channel id gave a null ChannelInfo (#5594);
   >4-channel multichannel composite read past the 4-float background color
-  in alpha conversion, and unassociate overflowed integer types.
+  in alpha conversion, and unassociate overflowed integer types;
+  `read_native_scanline` does not seek, so helpers must not use `m_spec`
+  (RLE byte swap did); PackBits 0x80 no-op was decoded as a repeat run.
 - dpx: C2; 10-bit filled 1-channel swap overran a group of 3; UserData short
   read published uninitialized tail; large origin overflow in generic read
   paths (origin must be set before `check_open`). Out-of-range
@@ -129,6 +131,8 @@ OIIO validates geometry, checks returns, bounds its own buffers.
   bomb reachable (libwebp caps canvas, demux cross-validates). Canvas
   cleared before a frame 0 smaller than the canvas (A12; was uninitialized
   heap). Compositing of later frames is still approximate (deferral log).
+  Fuzz timeout: full-canvas premult per frame, even on failed decode, then
+  retried (D11); failed frame seek wiped the live iterator (D3).
 - heif: had NO check_open; C2 N/A (libheif has its own limits); `irot` +
   `oiio:reorient=0` transposed dims => OOB read; subimage-to-item-id off by
   one.
